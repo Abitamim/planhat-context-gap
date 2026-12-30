@@ -1,0 +1,9 @@
+.git
+node_modules
+web/node_modules
+dist
+web/dist
+.env
+.env.*
+*.log
+.DS_Store
