@@ -14,7 +14,10 @@ export interface ToolMention {
   name: string;
   /** True when the tool appears on a careers/ATS page, a much better sign of internal use. */
   inHiringContent: boolean;
+  pageKind: PageKind;
   url: string;
+  /** Short verbatim excerpt from the fetched page around the tool mention. */
+  snippet: string;
 }
 
 export interface ScrapedSignals {
@@ -316,6 +319,17 @@ function classifyVertical(headline: string, body: string): Vertical {
   return best;
 }
 
+function extractSnippet(text: string, pattern: RegExp): string {
+  const match = pattern.exec(text);
+  if (!match || match.index === undefined) return '';
+  const start = Math.max(0, match.index - 45);
+  const end = Math.min(text.length, match.index + match[0].length + 65);
+  let slice = text.slice(start, end).trim();
+  if (start > 0) slice = slice.replace(/^\S*\s+/, '');
+  if (end < text.length) slice = slice.replace(/\s+\S*$/, '');
+  return slice.replace(/\s+/g, ' ').slice(0, 120);
+}
+
 function extractSignals(title: string, description: string, pages: ScrapedPage[]): ScrapedSignals {
   const headline = `${title} ${description}`;
   const all = `${headline} ${pages.map((p) => p.text).join(' ')}`;
@@ -324,7 +338,15 @@ function extractSignals(title: string, description: string, pages: ScrapedPage[]
   for (const [name, pattern] of TOOL_PATTERNS) {
     const hiring = careers.find((p) => pattern.test(p.text));
     const page = hiring ?? pages.find((p) => pattern.test(p.text));
-    if (page) tools.push({ name, inHiringContent: Boolean(hiring), url: page.url });
+    if (page) {
+      tools.push({
+        name,
+        inHiringContent: Boolean(hiring),
+        pageKind: page.kind,
+        url: page.url,
+        snippet: extractSnippet(page.text, pattern),
+      });
+    }
   }
   return {
     tools,

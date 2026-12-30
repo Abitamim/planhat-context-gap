@@ -1,4 +1,15 @@
+import { ExternalLink, SearchCheck } from 'lucide-react';
 import type { AccountBrief } from '../../../src/shared/types';
+
+function shortUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const path = u.pathname === '/' ? '' : u.pathname.replace(/\/$/, '');
+    return `${u.hostname.replace(/^www\./, '')}${path}`.slice(0, 42);
+  } catch {
+    return raw.slice(0, 42);
+  }
+}
 
 const CAPABILITIES = [
   ['Single Customer Context Layer', 'One record from first deal to renewal'],
@@ -52,6 +63,24 @@ export default function OverviewTab({ account }: { account: AccountBrief }) {
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted">{t.frictionNote}</p>
+                  <div className="mt-2 flex flex-wrap items-start gap-1.5 rounded-md bg-page px-2 py-1.5 text-[11px] leading-snug text-slate-600">
+                    <SearchCheck size={12} className="mt-0.5 shrink-0 text-slate-400" />
+                    <div className="min-w-0 flex-1">
+                      <span className="font-semibold text-ink">How found: </span>
+                      <span>{t.howFound}</span>
+                      {t.sourceUrl && (
+                        <a
+                          href={t.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-1.5 inline-flex items-center gap-0.5 font-mono text-[10.5px] font-medium text-accent hover:underline"
+                        >
+                          {shortUrl(t.sourceUrl)}
+                          <ExternalLink size={10} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 </li>
               ))}
             </ul>

@@ -17,11 +17,14 @@ type Phase = AccountBrief['rolloutPlan'][number];
 type SignalSeed = Omit<Signal, 'id'>;
 type PhaseSeed = Omit<Phase, 'phase'>;
 
+type ToolSeed = Omit<Tool, 'howFound'> & { howFound?: string };
+
 type AccountSeed = Omit<
   AccountBrief,
-  'contextGapScore' | 'priority' | 'signals' | 'rolloutPlan' | 'sourceMode' | 'analyzedAt'
+  'contextGapScore' | 'priority' | 'signals' | 'currentStack' | 'rolloutPlan' | 'sourceMode' | 'analyzedAt'
 > & {
   signals: SignalSeed[];
+  currentStack: ToolSeed[];
   rolloutPlan: [PhaseSeed, PhaseSeed, PhaseSeed];
 };
 
@@ -33,12 +36,34 @@ const sig = (
   detail: string,
 ): SignalSeed => ({ category, source, strength, title, detail });
 
-const tool = (name: string, layer: Tool['layer'], frictionNote: string): Tool => ({
+const tool = (name: string, layer: Tool['layer'], frictionNote: string, howFound?: string): ToolSeed => ({
   name,
   layer,
   status: 'likely',
   frictionNote,
+  howFound,
 });
+
+function curatedHowFound(t: ToolSeed, domain: string, pricingModel: string): string {
+  if (t.howFound) return t.howFound;
+  const n = t.name.toLowerCase();
+  switch (t.layer) {
+    case 'CRM':
+      return `Curated AE hypothesis — typical enterprise/mid-market CRM at this scale. Verify via RevOps or ${t.name} Admin roles on ${domain}/careers or LinkedIn.`;
+    case 'Customer Success':
+      return n.includes('custom') || n.includes('homegrown') || n.includes('spreadsheet')
+        ? `Curated AE hypothesis — inferred from post-sale complexity; verify in discovery whether CS runs on internal tools or a dedicated CSP.`
+        : `Curated AE hypothesis — common CSP benchmark in this segment. Verify via CS Ops / ${t.name} Admin job postings on ${domain}/careers.`;
+    case 'Support':
+      return `Curated AE hypothesis — check public help center subdomain (help/support.${domain}) and Support Ops postings on ${domain}/careers to confirm.`;
+    case 'PSA / Onboarding':
+      return `Curated AE hypothesis — typical implementation/onboarding workflow pattern. Confirm via Implementation / PS Manager job posts on ${domain}/careers or discovery.`;
+    case 'Billing / Usage':
+      return `Curated AE hypothesis — inferred from commercial model (${pricingModel}). Confirm via Billing/Finance Systems job posts or RevOps discovery.`;
+    case 'BI / Comms':
+      return `Curated AE hypothesis — common internal collaboration & analytics layer. Confirm via Data/RevOps job descriptions or G2/LinkedIn tech profiles.`;
+  }
+}
 
 const persona = (
   role: Persona['role'],
@@ -111,6 +136,10 @@ function account(seed: AccountSeed): AccountBrief {
     priority:
       score >= 82 ? 'Tier 1 — Hot' : score >= 70 ? 'Tier 2 — Active' : 'Tier 3 — Monitor',
     signals: seed.signals.map((s, i) => ({ id: `${seed.id}-sig-${i + 1}`, ...s })),
+    currentStack: seed.currentStack.map((t) => ({
+      ...t,
+      howFound: curatedHowFound(t, seed.domain, seed.pricingModel),
+    })),
     rolloutPlan: [
       { phase: 'Days 1–30', ...first },
       { phase: 'Days 31–60', ...second },

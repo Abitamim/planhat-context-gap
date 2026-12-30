@@ -91,7 +91,10 @@ export function fullBriefMarkdown(a: AccountBrief, i: RoiInputs): string {
     `Stack Fragmentation ${s.stackFragmentation}/25 · Outcome & Usage Fit ${s.outcomePricingFit}/25 · Handoff Complexity ${s.handoffComplexity}/25 · Timing & Trigger ${s.timingTrigger}/25`,
     '',
     "## Today's stack",
-    ...a.currentStack.map((t) => `- **${t.name}** (${t.layer}, ${t.status}): ${t.frictionNote}`),
+    ...a.currentStack.map(
+      (t) =>
+        `- **${t.name}** (${t.layer}, ${t.status}): ${t.frictionNote}\n  - _How found:_ ${t.howFound}${t.sourceUrl ? ` (${t.sourceUrl})` : ''}`,
+    ),
     '',
     a.brokenHandoffSummary,
     '',

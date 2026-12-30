@@ -51,6 +51,10 @@ export interface StackTool {
     | 'BI / Comms';
   status: 'confirmed' | 'likely';
   frictionNote: string;
+  /** Explains exactly how this stack item was detected or inferred. */
+  howFound: string;
+  /** Direct public URL where the tool mention was observed during a live scrape. */
+  sourceUrl?: string;
 }
 
 export interface PersonaBrief {

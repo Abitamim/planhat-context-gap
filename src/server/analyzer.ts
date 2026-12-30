@@ -100,12 +100,31 @@ function buildSignals(scraped: ScrapedCompanyData, focus: string): DetectedSigna
   return signals.map((s, i) => ({ id: `sig-${i + 1}`, ...s }));
 }
 
-function buildStack(tools: ToolMention[]): StackTool[] {
+const PAGE_KIND_LABEL: Record<ToolMention['pageKind'], string> = {
+  home: 'homepage',
+  pricing: 'pricing page',
+  careers: 'careers / ATS page',
+  product: 'product page',
+  customers: 'customers page',
+};
+
+function describeToolMatch(t: ToolMention): string {
+  const where = PAGE_KIND_LABEL[t.pageKind] ?? 'public page';
+  const excerpt = t.snippet ? ` — “…${t.snippet}…”` : '';
+  return t.inHiringContent
+    ? `Found on ${where}${excerpt}`
+    : `Mentioned on ${where}${excerpt} (verify internal use vs. product integration in discovery)`;
+}
+
+function buildStack(tools: ToolMention[], fetchedCount: number): StackTool[] {
   if (!tools.length) {
+    const reason = fetchedCount
+      ? `Inferred baseline — no named vendor detected across ${fetchedCount} fetched public page${fetchedCount > 1 ? 's' : ''}; confirm in discovery.`
+      : 'Inferred baseline — public website could not be fetched; confirm stack via careers page or discovery.';
     return [
-      { name: 'CRM (vendor unconfirmed)', layer: 'CRM', status: 'likely', frictionNote: 'Assumed, not detected: deal context may stop at closed-won.' },
-      { name: 'Support desk (vendor unconfirmed)', layer: 'Support', status: 'likely', frictionNote: 'Assumed, not detected: ticket signals may not reach account owners.' },
-      { name: 'Spreadsheets / project tracker', layer: 'PSA / Onboarding', status: 'likely', frictionNote: 'Assumed, not detected: onboarding status often lives outside any system of record.' },
+      { name: 'CRM (vendor unconfirmed)', layer: 'CRM', status: 'likely', frictionNote: 'Assumed, not detected: deal context may stop at closed-won.', howFound: reason },
+      { name: 'Support desk (vendor unconfirmed)', layer: 'Support', status: 'likely', frictionNote: 'Assumed, not detected: ticket signals may not reach account owners.', howFound: reason },
+      { name: 'Spreadsheets / project tracker', layer: 'PSA / Onboarding', status: 'likely', frictionNote: 'Assumed, not detected: onboarding status often lives outside any system of record.', howFound: reason },
     ];
   }
   return tools.map((t) => ({
@@ -113,6 +132,8 @@ function buildStack(tools: ToolMention[]): StackTool[] {
     layer: TOOL_INFO[t.name]?.layer ?? 'BI / Comms',
     status: t.inHiringContent ? 'confirmed' : 'likely',
     frictionNote: TOOL_INFO[t.name]?.note ?? 'Another place where customer context can fragment.',
+    howFound: describeToolMatch(t),
+    sourceUrl: t.url,
   }));
 }
 
@@ -271,7 +292,7 @@ export function buildHeuristicBrief(scraped: ScrapedCompanyData, focusNote?: str
     brokenHandoffSummary: `Hypothesis: what ${name}'s sellers learn stays in ${stackPhrase}, onboarding re-collects it, and renewal owners inherit a partial picture.`,
     unifiedPlanhatVision: `One Planhat account record from first call to renewal, with Pi preparing handoffs, QBRs and ${motion} plans that humans refine in shared Sessions and Artifacts.`,
     signals: buildSignals(scraped, focus),
-    currentStack: buildStack(tools),
+    currentStack: buildStack(tools, scraped.fetchedPages.length),
     personas: buildPersonas({ name, vertical, stackPhrase, motion, focus, usage }),
     outbound: buildOutbound(name, stackPhrase, opener, focus),
     // Planning placeholders for the ROI calculator, not researched company facts.
@@ -321,6 +342,7 @@ const AiSchema = z.object({
     layer: z.enum(['CRM', 'Customer Success', 'Support', 'PSA / Onboarding', 'Billing / Usage', 'BI / Comms']),
     status: z.enum(['confirmed', 'likely']).catch('likely'),
     frictionNote: z.string().catch(''),
+    howFound: z.string().optional().catch(undefined),
   })),
   personas: objects(z.object({
     role: z.enum(['CRO', 'VP Customer Success', 'VP Professional Services', 'RevOps & CFO']),
@@ -346,7 +368,7 @@ const AiSchema = z.object({
 const defined = <T extends object>(obj: T | undefined): Partial<T> =>
   Object.fromEntries(Object.entries(obj ?? {}).filter(([, v]) => v !== undefined)) as Partial<T>;
 
-function mergeAi(raw: unknown, base: AccountBrief): AccountBrief {
+function mergeAi(raw: unknown, base: AccountBrief, scraped: ScrapedCompanyData): AccountBrief {
   const ai = AiSchema.parse(raw);
   // An object with none of the core content is a failed answer, not a brief.
   if (!ai.whyNowThesis && !ai.personas?.some(Boolean)) throw new Error('AI response lacked brief content');
@@ -364,7 +386,27 @@ function mergeAi(raw: unknown, base: AccountBrief): AccountBrief {
   };
   const score = sum(scoreBreakdown);
   const aiSignals = signals?.flatMap((s) => (s ? [s] : [])) ?? [];
-  const aiStack = currentStack?.flatMap((s) => (s ? [s] : [])) ?? [];
+  const scrapedTools = scraped.signals.tools;
+  const aiStack: StackTool[] = (currentStack?.flatMap((s) => (s ? [s] : [])) ?? []).map((item) => {
+    const matched = scrapedTools.find(
+      (t) => t.name.toLowerCase() === item.name.toLowerCase() || item.name.toLowerCase().includes(t.name.toLowerCase()),
+    );
+    if (matched) {
+      return {
+        ...item,
+        status: matched.inHiringContent ? 'confirmed' : item.status,
+        howFound: describeToolMatch(matched),
+        sourceUrl: matched.url,
+      };
+    }
+    return {
+      ...item,
+      status: 'likely',
+      howFound:
+        item.howFound?.trim() ||
+        'Inferred by AI from company profile & mid-market peers — not directly named on fetched pages; confirm in discovery.',
+    };
+  });
 
   return {
     ...base,
@@ -390,7 +432,7 @@ Write a sharp account and deal brief. Ground every claim in the supplied facts a
 Return ONLY one JSON object, no markdown fences, with these keys of AccountBrief:
 name, hq, isAtlantaHub, vertical (${VERTICALS.join(' | ')}), stage, employeesApprox, pricingModel, scoreBreakdown {stackFragmentation, outcomePricingFit, handoffComplexity, timingTrigger (each 0-25)}, oneLiner, whyNowThesis, brokenHandoffSummary, unifiedPlanhatVision,
 signals [3-4 of {category: Stack Sprawl | Usage / Outcome Pricing | Exec Trigger | CS/PS Scaling | Handoff Friction, source: Careers & ATS | Pricing Page | Web & Stack | Exec / News | G2 & Reviews, title, detail, strength: high | medium}],
-currentStack [{name, layer: CRM | Customer Success | Support | PSA / Onboarding | Billing / Usage | BI / Comms, status: confirmed | likely, frictionNote}],
+currentStack [{name, layer: CRM | Customer Success | Support | PSA / Onboarding | Billing / Usage | BI / Comms, status: confirmed | likely, frictionNote, howFound (state exact scraped page/cue if detected in detected.tools, otherwise explicitly label as inferred hypothesis to confirm in discovery)}],
 personas [one each for ${ROLES.join(', ')}: {role, likelyTitle, topPriority, painHypothesis, planhatAngle, piWorkflowExample, discoveryQuestions (2), likelyObjection, objectionResponse}],
 outbound [one per role: {persona, subject, email1, followUp, linkedInDm, coldCallOpener}],
 roiDefaults {estimatedArrM, currentNrrPct, aeCount, csmCount, psCount, currentStackAnnualK, manualHoursPerRepPerWeek, avgFullyLoadedHourly}.
@@ -441,7 +483,7 @@ export async function analyzeCompany(
   if (!apiKey) return { account: base, usedAi: false };
   try {
     const raw = await callClaude(apiKey, scraped, focusNote?.trim() ?? '');
-    return { account: mergeAi(raw, base), usedAi: true };
+    return { account: mergeAi(raw, base, scraped), usedAi: true };
   } catch (error) {
     console.warn('[analyzer] AI analysis failed, using heuristic:', error instanceof Error ? error.message : error);
     return { account: base, usedAi: false };
